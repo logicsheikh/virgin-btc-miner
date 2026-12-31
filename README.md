@@ -67,7 +67,7 @@ Never put wallet seed phrases or private keys in this repository or on the minin
 | `scripts/monitor.sh` | Worker-side health snapshot |
 | `systemd/` | Hardened miner service + monitor service/timer |
 | `.github/workflows/` | Validation/build, secret-free Ubuntu deploy bundle, scheduled pool-only monitoring |
-| `tests/` | 54 unit tests covering address/checksum rules, config, APIs, CPU miner, monitoring, payouts, deploy safety |
+| `tests/` | Unit tests covering address/checksum rules, config, APIs, CPU miner, monitoring, payouts, and deployment safety |
 
 ## Quick start (no secrets required)
 
@@ -112,7 +112,9 @@ PYTHONPATH=src python3 -m vbm self-check --json
 
 ## Monitoring and exit codes
 
-`vbm monitor` writes `state/report.json` and appends to `state/monitor.jsonl`. Add `--pool-only` on GitHub-hosted runners (skips local miner/systemd checks), and `--stratum-check` to include a live Stratum authorization.
+`vbm monitor` writes `state/report.json`, appends snapshots to `state/monitor.jsonl`, and records session/share events in `state/sessions.jsonl`. Use `vbm sessions --json` to inspect recent events. The built-in CPU miner logs its start, authorization, accepted/rejected shares, and exit; external miners contribute API counters and monitor snapshots.
+
+Stratum V2 is passed to an SV2-capable external miner via `miner.kind = "custom"` and `{stratum_url}`; the built-in CPU miner and authorization probe are V1-only. GitHub Actions validates configuration and builds the bundle on Ubuntu, but actual mining is started only on the operator-authorized Ubuntu worker.
 
 | Exit code | Status | Meaning |
 | --- | --- | --- |

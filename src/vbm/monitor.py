@@ -45,7 +45,10 @@ def evaluate_health(config: dict[str, Any], pool_info: dict[str, Any] | None, po
     if pool_info is None and pool_stats is None:
         add("POOL_API_UNREACHABLE", "critical", "public-pool.io API is unreachable")
     if stratum is not None and not stratum.get("authorized"):
-        add("STRATUM_AUTH_FAILED", "critical", stratum.get("error") or "pool rejected Stratum authorization")
+        if stratum.get("supported", True):
+            add("STRATUM_AUTH_FAILED", "critical", stratum.get("error") or "pool rejected Stratum authorization")
+        else:
+            add("STRATUM_CHECK_UNSUPPORTED", "warning", stratum.get("error") or "configured Stratum protocol was not checked")
 
     if not pool_only:
         if not local_miner.get("reachable"):
@@ -134,4 +137,18 @@ def run_monitor(config: dict[str, Any], state_dir: str = "state", *, timeout: fl
     payload["exit_code"] = EXIT_CRITICAL if report["status"] == "critical" else EXIT_WARNING if report["status"] == "warning" else EXIT_HEALTHY
     state.write_json_atomic(directory / "report.json", payload)
     state.append_jsonl(directory / "monitor.jsonl", payload)
+    state.append_session_event(
+        directory,
+        {
+            "event": "snapshot",
+            "address": config["address"],
+            "worker_name": config.get("worker_name"),
+            "miner": config["miner"]["kind"],
+            "status": report["status"],
+            "local_miner": report["local_miner"],
+            "pool": report["pool"],
+            "stratum": report.get("stratum"),
+            "alerts": report["alerts"],
+        },
+    )
     return payload, payload["exit_code"]

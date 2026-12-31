@@ -52,6 +52,18 @@ class TestMonitor(unittest.TestCase):
         self.assertEqual(codes, {"HIGH_REJECT_RATIO", "ACTIVE_POOL_MISMATCH", "NO_ACCEPTED_SHARES"})
         self.assertTrue(all(a["severity"] == "warning" for a in alerts))
 
+    def test_v2_auth_probe_limitation_is_warning(self):
+        alerts = evaluate_health(
+            self.config,
+            {"hashrate_hs": 10e9},
+            {"accepted_shares": 100},
+            healthy_local(),
+            True,
+            {"authorized": False, "supported": False, "error": "V2 probe unavailable"},
+        )
+        self.assertEqual([alert["code"] for alert in alerts], ["STRATUM_CHECK_UNSUPPORTED"])
+        self.assertEqual(alerts[0]["severity"], "warning")
+
     def test_low_hashrate(self):
         local = healthy_local()
         local["hashrate_hs"] = 10.0
@@ -84,6 +96,9 @@ class TestMonitor(unittest.TestCase):
                 saved = json.loads((Path(tmp) / "report.json").read_text())
                 self.assertEqual(saved["status"], "healthy")
                 self.assertEqual((Path(tmp) / "monitor.jsonl").read_text().count("\n"), 1)
+                session_events = (Path(tmp) / "sessions.jsonl").read_text()
+                self.assertIn('"event":"snapshot"', session_events)
+                self.assertIn('"accepted_shares":100', session_events)
 
     def test_collect_critical(self):
         with (

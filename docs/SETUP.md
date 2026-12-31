@@ -120,12 +120,12 @@ sudo journalctl -u virgin-btc-monitor.service -n 50
 sudo /opt/virgin-btc-miner/scripts/monitor.sh --json
 ```
 
-State files: `/var/lib/virgin-btc-miner/{report.json,monitor.jsonl,payouts.json,deploy.json}`.
+State files: `/var/lib/virgin-btc-miner/{report.json,monitor.jsonl,sessions.jsonl,cpu-miner.json,payouts.json,deploy.json}`. `sessions.jsonl` records CPU miner starts, authorization, accepted/rejected shares, exits, and each monitor snapshot. Read recent events with `vbm sessions --state-dir /var/lib/virgin-btc-miner --limit 100 --json`. External miners report share counters through their API; those cumulative counts and health snapshots are recorded, but individual share events are only available when the miner exposes them.
 
 ## 8. TLS and Stratum V2
 
 - **V1 TLS:** set `"pool": { "tls": true }` in `/etc/virgin-btc-miner/config.json` for `stratum+ssl://public-pool.io:4333`.
-- **Stratum V2:** set `"pool": { "stratum_protocol": "v2" }` for `stratum2+tcp://public-pool.io:23330/9c4zpyJ2ndm4e8sP2uNc1VNCGxYjqaxWS6wUCjk8zFj6njFquH6` (SV2-capable miner only; verify the authority key with the pool operator). `vbm check-stratum` checks V1 specifically.
+- **Stratum V2:** set `"pool": { "stratum_protocol": "v2" }` for `stratum2+tcp://public-pool.io:23330/9c4zpyJ2ndm4e8sP2uNc1VNCGxYjqaxWS6wUCjk8zFj6njFquH6` and `"miner": { "kind": "custom", ... }`. Configure `extra_args` for a miner that explicitly supports this SV2 endpoint and the `{stratum_url}`, `{username}`, and `{password}` placeholders. Verify the authority key with the pool operator. The built-in CPU miner and `check-stratum` authorization probe support V1 only; V2 health reports that limitation as a warning instead of claiming an authorization failure.
 
 After manual edits, re-run `vbm validate` and restart the service.
 

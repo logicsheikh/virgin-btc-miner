@@ -49,6 +49,7 @@ def build_parser() -> argparse.ArgumentParser:
         "status": "query pool API and local miner API",
         "monitor": "collect health snapshot, persist it, and exit with status code",
         "verify-payouts": "verify on-chain payouts to the configured address",
+        "sessions": "list recorded mining-session and share events",
         "render-env": "print rendered /etc/virgin-btc-miner/miner.env lines",
         "miner-argv": "print the exact miner argv",
         "self-check": "run config validation + Stratum + pool API checks",
@@ -60,6 +61,8 @@ def build_parser() -> argparse.ArgumentParser:
             child.add_argument("--pool-only", action="store_true", help="check pool API/Stratum/payouts only (no local miner)")
         if name == "monitor":
             child.add_argument("--stratum-check", action="store_true", help="include a live Stratum V1 authorization check")
+        if name == "sessions":
+            child.add_argument("--limit", type=int, default=100, help="maximum number of latest events")
     cpu_parser = sub.add_parser("cpu-miner", help="run the built-in Stratum V1 SHA-256d CPU miner")
     add_common(cpu_parser, suppressed=True)
     cpu_parser.add_argument("--max-hashes", type=int, default=None, help="stop after N hashes (for testing)")
@@ -126,6 +129,14 @@ def main(argv: list[str] | None = None) -> int:
             report = verify_payouts(config, args.state_dir, timeout=args.timeout)
             _emit(report, args.json)
             return 0 if not report["errors"] else EXIT_WARNING
+
+        if command == "sessions":
+            events = state.read_jsonl(
+                os.path.join(args.state_dir, "sessions.jsonl"),
+                limit=max(0, args.limit),
+            )
+            _emit(events, args.json)
+            return 0
 
         if command == "render-env":
             argv_list = build_miner_argv(config)

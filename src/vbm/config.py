@@ -160,6 +160,8 @@ def validate_config(config: dict[str, Any]) -> list[str]:
         miner = {}
     if miner.get("kind") not in MINER_KINDS:
         errors.append(f"miner.kind must be one of {sorted(MINER_KINDS)}")
+    if pool.get("stratum_protocol") == "v2" and miner.get("kind") != "custom":
+        errors.append("Stratum V2 requires miner.kind='custom' with an SV2-compatible miner")
     binary = miner.get("binary")
     if not isinstance(binary, str) or not binary.startswith("/") or "\x00" in binary:
         errors.append("miner.binary must be an absolute path")

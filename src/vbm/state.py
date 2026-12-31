@@ -64,9 +64,18 @@ def append_jsonl(path: str | Path, payload: dict[str, Any]) -> None:
             fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
+def append_session_event(path: str | Path, event: dict[str, Any]) -> None:
+    """Append a timestamped mining-session event to sessions.jsonl."""
+    payload = dict(event)
+    payload.setdefault("timestamp", utc_now_iso())
+    append_jsonl(Path(path) / "sessions.jsonl", payload)
+
+
 def read_jsonl(path: str | Path, limit: int | None = None) -> list[dict[str, Any]]:
     target = Path(path)
     if not target.exists():
+        return []
+    if limit is not None and limit <= 0:
         return []
     rows: list[dict[str, Any]] = []
     with target.open("r", encoding="utf-8") as handle:

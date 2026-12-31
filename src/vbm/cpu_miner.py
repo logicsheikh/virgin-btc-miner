@@ -20,6 +20,7 @@ import socket
 import ssl
 import sys
 import time
+import uuid
 from typing import Any
 
 from . import state
@@ -151,6 +152,7 @@ class CpuMiner:
         self.config = config
         self.state_dir = state_dir
         self.max_hashes = max_hashes
+        self.session_id = uuid.uuid4().hex
         self.username = stratum_username(config)
         self.password = config["pool"]["password"]
         self.url = stratum_url(config, protocol="v1")
@@ -175,6 +177,7 @@ class CpuMiner:
     def status(self, running: bool) -> dict[str, Any]:
         elapsed = max(0.001, time.monotonic() - self.started_at)
         return {
+            "session_id": self.session_id,
             "updated_at": state.utc_now_iso(),
             "running": running,
             "api": "cpu-python",
@@ -191,6 +194,20 @@ class CpuMiner:
 
     def write_status(self, running: bool) -> None:
         state.write_json_atomic(state.ensure_dir(self.state_dir) / "cpu-miner.json", self.status(running))
+
+    def write_session_event(self, event: str, **details: Any) -> None:
+        state.append_session_event(
+            self.state_dir,
+            {
+                "session_id": self.session_id,
+                "event": event,
+                "address": self.config["address"],
+                "worker_name": self.config.get("worker_name"),
+                "miner": self.config["miner"]["kind"],
+                "pool": self.url,
+                **details,
+            },
+        )
 
     def _handle_message(self, conn: StratumConnection, msg: dict[str, Any],
                         waiting: set[int], responses: dict[int, dict[str, Any]]) -> None:
@@ -251,6 +268,7 @@ class CpuMiner:
         self.extranonce1 = str(result[1])
         self.extranonce2_size = max(1, min(8, int(result[2])))
         self.last_error = None
+        self.write_session_event("authorized", username=self.username)
         print(f"[cpu-miner] authorized {self.username} on {self.url} (extranonce2_size={self.extranonce2_size})", flush=True)
 
         while not self.stop_requested and (self.max_hashes is None or self.hashes < self.max_hashes):
@@ -306,15 +324,32 @@ class CpuMiner:
         response = responses.pop(msg_id, None)
         if response and response.get("result") is True:
             self.accepted += 1
+            self.write_session_event(
+                "share",
+                result="accepted",
+                accepted_shares=self.accepted,
+                rejected_shares=self.rejected,
+            )
             print(f"[cpu-miner] share accepted (total={self.accepted}, rejected={self.rejected})", flush=True)
         else:
             self.rejected += 1
+            self.write_session_event(
+                "share",
+                result="rejected",
+                accepted_shares=self.accepted,
+                rejected_shares=self.rejected,
+                error=(response or {}).get("error"),
+            )
             print(f"[cpu-miner] share rejected: {(response or {}).get('error')}", flush=True)
 
     def run(self) -> int:
         signal.signal(signal.SIGTERM, self.request_stop)
         signal.signal(signal.SIGINT, self.request_stop)
         backoff = 2.0
+        self.write_session_event(
+            "session_start",
+            username=self.username,
+        )
         try:
             while not self.stop_requested and (self.max_hashes is None or self.hashes < self.max_hashes):
                 conn = StratumConnection(self.host, self.port, tls=self.config["pool"]["tls"])
@@ -333,6 +368,14 @@ class CpuMiner:
                     conn.close()
         finally:
             self.write_status(running=False)
+            self.write_session_event(
+                "session_end",
+                result="stopped" if self.stop_requested else "exited",
+                hashes=self.hashes,
+                accepted_shares=self.accepted,
+                rejected_shares=self.rejected,
+                last_error=self.last_error,
+            )
         return 0
 
 

@@ -158,6 +158,7 @@ class TestCpuMiner(unittest.TestCase):
                 miner = CpuMiner(cfg, tmp, max_hashes=1)
                 code = miner.run()
                 status = json.loads((Path(tmp) / "cpu-miner.json").read_text())
+                events = [json.loads(line) for line in (Path(tmp) / "sessions.jsonl").read_text().splitlines()]
         finally:
             cm.target_for_difficulty = original
             server.close()
@@ -168,6 +169,9 @@ class TestCpuMiner(unittest.TestCase):
         self.assertEqual(miner.accepted, 1)
         self.assertEqual(status["accepted_shares"], 1)
         self.assertFalse(status["running"])
+        self.assertEqual([event["event"] for event in events], ["session_start", "authorized", "share", "session_end"])
+        self.assertEqual(events[2]["result"], "accepted")
+        self.assertEqual(events[2]["session_id"], status["session_id"])
 
     def test_cpu_python_status_fresh_and_stale(self):
         with tempfile.TemporaryDirectory() as tmp:

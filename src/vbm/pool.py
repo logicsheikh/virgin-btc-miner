@@ -143,10 +143,13 @@ class PoolClient:
     def check_stratum(self, timeout: float = 10.0) -> dict[str, Any]:
         """Open a real Stratum V1 session and verify pool address authorization."""
         pool = self.config["pool"]
+        protocol = pool["stratum_protocol"]
         host, port = pool["stratum_host"], pool["stratum_tls_port"] if pool["tls"] else pool["stratum_port"]
         username, password = stratum_username(self.config), pool["password"]
         result: dict[str, Any] = {
             "url": stratum_url(self.config, protocol="v1"),
+            "protocol": protocol,
+            "supported": protocol == "v1",
             "username": username,
             "host": host,
             "port": port,
@@ -156,6 +159,13 @@ class PoolClient:
             "difficulty": None,
             "error": None,
         }
+        if protocol == "v2":
+            result["url"] = stratum_url(self.config, protocol="v2")
+            result["error"] = (
+                "Stratum V2 requires a compatible SV2-capable miner; "
+                "this built-in authorization check supports Stratum V1 only"
+            )
+            return result
         sock: socket.socket | None = None
         try:
             if pool["tls"]:

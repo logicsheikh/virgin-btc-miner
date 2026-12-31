@@ -56,6 +56,18 @@ class TestConfig(unittest.TestCase):
         v2 = stratum_url(self.config, protocol="v2")
         self.assertTrue(v2.startswith("stratum2+tcp://public-pool.io:23330/"))
 
+    def test_v2_requires_custom_sv2_miner(self):
+        v2 = copy.deepcopy(self.config)
+        v2["pool"]["stratum_protocol"] = "v2"
+        self.assertTrue(any("Stratum V2 requires miner.kind='custom'" in e for e in validate_config(v2)))
+
+        v2["miner"]["kind"] = "custom"
+        v2["miner"]["extra_args"] = ["--pool", "{stratum_url}", "--user", "{username}"]
+        self.assertEqual(validate_config(v2), [])
+        argv = build_miner_argv(v2)
+        self.assertEqual(argv[2], stratum_url(v2))
+        self.assertEqual(argv[4], stratum_username(v2))
+
     def test_redacted(self):
         self.assertEqual(redacted(self.config)["pool"]["password"], "***")
         self.assertEqual(self.config["pool"]["password"], "x")

@@ -203,6 +203,7 @@ def cpu_python_status(state_dir: str | Path, max_age_seconds: float = 60.0) -> d
     return {
         "api": "cpu-python",
         "reachable": reachable,
+        "session_id": data.get("session_id"),
         "hashrate_hs": data.get("hashrate_hs"),
         "accepted_shares": data.get("accepted_shares", 0),
         "rejected_shares": data.get("rejected_shares", 0),

@@ -40,6 +40,19 @@ jobs:
         run: |
           PYTHONPATH=src python3 -m vbm validate --config config/config.example.json --json
           PYTHONPATH=src python3 -m vbm miner-argv --config config/config.example.json
+          PYTHONPATH=src python3 - <<'PY'
+          from vbm.config import assert_valid, load_config, stratum_url
+          from vbm.miner_cmd import build_miner_argv
+
+          config = load_config("config/config.example.json")
+          config["pool"]["stratum_protocol"] = "v2"
+          config["miner"]["kind"] = "custom"
+          config["miner"]["extra_args"] = ["--pool", "{stratum_url}", "--user", "{username}"]
+          assert_valid(config)
+          argv = build_miner_argv(config)
+          assert stratum_url(config) in argv
+          assert argv[1] == "--pool" and argv[3] == "--user"
+          PY
 
       - name: Run unit tests
         run: PYTHONPATH=src python3 -m unittest discover -s tests -v

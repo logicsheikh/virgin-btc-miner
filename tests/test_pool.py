@@ -114,6 +114,15 @@ class TestPool(unittest.TestCase):
         self.assertFalse(result["authorized"])
         self.assertIsNotNone(result["error"])
 
+    def test_check_stratum_v2_is_explicitly_unsupported(self):
+        self.config["pool"]["stratum_protocol"] = "v2"
+        with patch("vbm.pool.socket.create_connection", side_effect=AssertionError("must not open a V1 socket")):
+            result = PoolClient(self.config).check_stratum()
+        self.assertFalse(result["supported"])
+        self.assertFalse(result["authorized"])
+        self.assertIn("V1 only", result["error"])
+        self.assertTrue(result["url"].startswith("stratum2+tcp://"))
+
 
 if __name__ == "__main__":
     unittest.main()
