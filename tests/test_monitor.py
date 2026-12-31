@@ -58,6 +58,18 @@ class TestMonitor(unittest.TestCase):
         alerts = evaluate_health(self.config, {"hashrate_hs": 10.0}, {"accepted_shares": 10}, local, True)
         self.assertIn("LOW_HASHRATE", {a["code"] for a in alerts})
 
+    def test_pool_only_ignores_local_miner(self):
+        with (
+            patch("vbm.monitor.PoolClient.pool_info", return_value={"hashrate_hs": 5e12}),
+            patch("vbm.monitor.PoolClient.miner_stats", return_value={"accepted_shares": 0}),
+            patch("vbm.monitor.get_miner_status", side_effect=AssertionError("should not be called")),
+            patch("vbm.monitor.systemd_is_active", side_effect=AssertionError("should not be called")),
+        ):
+            report = collect(self.config, pool_only=True)
+        self.assertEqual([a["code"] for a in report["alerts"]], ["NO_ACCEPTED_SHARES"])
+        self.assertIsNone(report["systemd_active"])
+        self.assertEqual(report["local_miner"]["api"], "pool-only")
+
     def test_collect_and_persistence(self):
         with (
             patch("vbm.monitor.PoolClient.pool_info", return_value={"hashrate_hs": 5e12}),

@@ -34,7 +34,7 @@ def systemd_is_active(service_name: str) -> bool | None:
 
 def evaluate_health(config: dict[str, Any], pool_info: dict[str, Any] | None, pool_stats: dict[str, Any] | None,
                     local_miner: dict[str, Any], service_active: bool | None,
-                    stratum: dict[str, Any] | None = None) -> list[dict[str, str]]:
+                    stratum: dict[str, Any] | None = None, *, pool_only: bool = False) -> list[dict[str, str]]:
     """Return alert objects with ``code``, ``severity`` and ``message``."""
     alerts: list[dict[str, str]] = []
     monitor = config["monitor"]
@@ -44,30 +44,32 @@ def evaluate_health(config: dict[str, Any], pool_info: dict[str, Any] | None, po
 
     if pool_info is None and pool_stats is None:
         add("POOL_API_UNREACHABLE", "critical", "public-pool.io API is unreachable")
-    if not local_miner.get("reachable"):
-        add("LOCAL_MINER_UNREACHABLE", "critical", local_miner.get("error", "local miner API unreachable"))
-    if service_active is False:
-        add("MINER_SERVICE_INACTIVE", "critical", f"systemd unit {config['systemd']['service_name']} is not active")
     if stratum is not None and not stratum.get("authorized"):
         add("STRATUM_AUTH_FAILED", "critical", stratum.get("error") or "pool rejected Stratum authorization")
 
-    hashrate = local_miner.get("hashrate_hs")
-    min_hs = float(monitor["min_expected_hashrate_gh_s"]) * 1e9
-    if hashrate is not None and hashrate < min_hs:
-        add("LOW_HASHRATE", "critical", f"local hashrate {hashrate / 1e9:.6g} GH/s is below {min_hs / 1e9:.6g} GH/s")
+    if not pool_only:
+        if not local_miner.get("reachable"):
+            add("LOCAL_MINER_UNREACHABLE", "critical", local_miner.get("error", "local miner API unreachable"))
+        if service_active is False:
+            add("MINER_SERVICE_INACTIVE", "critical", f"systemd unit {config['systemd']['service_name']} is not active")
 
-    accepted = local_miner.get("accepted_shares")
-    rejected = local_miner.get("rejected_shares")
-    if isinstance(accepted, int) and isinstance(rejected, int) and accepted + rejected > 0:
-        ratio = rejected / (accepted + rejected)
-        if ratio > float(monitor["max_rejected_ratio"]):
-            add("HIGH_REJECT_RATIO", "warning", f"rejected share ratio {ratio:.2%} exceeds {monitor['max_rejected_ratio']:.2%}")
+        hashrate = local_miner.get("hashrate_hs")
+        min_hs = float(monitor["min_expected_hashrate_gh_s"]) * 1e9
+        if hashrate is not None and hashrate < min_hs:
+            add("LOW_HASHRATE", "critical", f"local hashrate {hashrate / 1e9:.6g} GH/s is below {min_hs / 1e9:.6g} GH/s")
 
-    active_pool = local_miner.get("active_pool")
-    if isinstance(active_pool, str) and active_pool:
-        host = urlparse(active_pool.replace("stratum+ssl", "https").replace("stratum+tcp", "http").replace("stratum2+tcp", "http")).hostname
-        if host and host != config["pool"]["stratum_host"]:
-            add("ACTIVE_POOL_MISMATCH", "warning", f"miner is connected to {host}, expected {config['pool']['stratum_host']}")
+        accepted = local_miner.get("accepted_shares")
+        rejected = local_miner.get("rejected_shares")
+        if isinstance(accepted, int) and isinstance(rejected, int) and accepted + rejected > 0:
+            ratio = rejected / (accepted + rejected)
+            if ratio > float(monitor["max_rejected_ratio"]):
+                add("HIGH_REJECT_RATIO", "warning", f"rejected share ratio {ratio:.2%} exceeds {monitor['max_rejected_ratio']:.2%}")
+
+        active_pool = local_miner.get("active_pool")
+        if isinstance(active_pool, str) and active_pool:
+            host = urlparse(active_pool.replace("stratum+ssl", "https").replace("stratum+tcp", "http").replace("stratum2+tcp", "http")).hostname
+            if host and host != config["pool"]["stratum_host"]:
+                add("ACTIVE_POOL_MISMATCH", "warning", f"miner is connected to {host}, expected {config['pool']['stratum_host']}")
 
     pool_accepted = (pool_stats or {}).get("accepted_shares")
     if isinstance(pool_accepted, (int, float)) and pool_accepted < monitor["min_accepted_shares"]:
@@ -76,7 +78,8 @@ def evaluate_health(config: dict[str, Any], pool_info: dict[str, Any] | None, po
     return alerts
 
 
-def collect(config: dict[str, Any], *, timeout: float = 10.0, stratum_check: bool = False) -> dict[str, Any]:
+def collect(config: dict[str, Any], *, timeout: float = 10.0, stratum_check: bool = False,
+            pool_only: bool = False) -> dict[str, Any]:
     """Collect a single monitoring snapshot."""
     pool_client = PoolClient(config, timeout=timeout)
     pool_info: dict[str, Any] | None = None
@@ -91,14 +94,18 @@ def collect(config: dict[str, Any], *, timeout: float = 10.0, stratum_check: boo
     except Exception as exc:  # noqa: BLE001 - monitoring must survive any pool client failure
         pool_errors.append(str(exc))
 
-    try:
-        local_miner = get_miner_status(config, timeout=min(timeout, 5.0))
-    except MinerApiError as exc:
-        local_miner = {"api": config["miner"]["kind"], "reachable": False, "error": str(exc)}
+    if pool_only:
+        local_miner = {"api": "pool-only", "reachable": True, "note": "local miner checks skipped (GitHub-hosted runner)"}
+        service_active = None
+    else:
+        try:
+            local_miner = get_miner_status(config, timeout=min(timeout, 5.0))
+        except MinerApiError as exc:
+            local_miner = {"api": config["miner"]["kind"], "reachable": False, "error": str(exc)}
+        service_active = systemd_is_active(config["systemd"]["service_name"])
 
     stratum = pool_client.check_stratum(timeout=timeout) if stratum_check else None
-    service_active = systemd_is_active(config["systemd"]["service_name"])
-    alerts = evaluate_health(config, pool_info, pool_stats, local_miner, service_active, stratum)
+    alerts = evaluate_health(config, pool_info, pool_stats, local_miner, service_active, stratum, pool_only=pool_only)
     severity = "critical" if any(a["severity"] == "critical" for a in alerts) else "warning" if alerts else "healthy"
 
     return {
@@ -119,9 +126,9 @@ def collect(config: dict[str, Any], *, timeout: float = 10.0, stratum_check: boo
 
 
 def run_monitor(config: dict[str, Any], state_dir: str = "state", *, timeout: float = 10.0,
-                stratum_check: bool = False) -> tuple[dict[str, Any], int]:
+                stratum_check: bool = False, pool_only: bool = False) -> tuple[dict[str, Any], int]:
     """Collect, persist and return a monitoring snapshot plus process exit code."""
-    report = collect(config, timeout=timeout, stratum_check=stratum_check)
+    report = collect(config, timeout=timeout, stratum_check=stratum_check, pool_only=pool_only)
     directory = state.ensure_dir(state_dir)
     payload = dict(report)
     payload["exit_code"] = EXIT_CRITICAL if report["status"] == "critical" else EXIT_WARNING if report["status"] == "warning" else EXIT_HEALTHY

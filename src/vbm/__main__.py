@@ -56,6 +56,10 @@ def build_parser() -> argparse.ArgumentParser:
     for name, help_text in commands.items():
         child = sub.add_parser(name, help=help_text)
         add_common(child, suppressed=True)
+        if name in ("monitor", "status"):
+            child.add_argument("--pool-only", action="store_true", help="check pool API/Stratum/payouts only (no local miner)")
+        if name == "monitor":
+            child.add_argument("--stratum-check", action="store_true", help="include a live Stratum V1 authorization check")
     deploy_parser = sub.add_parser("deploy", help="install miner binary, render env, and restart systemd unit")
     add_common(deploy_parser, suppressed=True)
     deploy_parser.add_argument("--source", help="local miner binary or tarball")
@@ -101,11 +105,17 @@ def main(argv: list[str] | None = None) -> int:
 
         if command == "status":
             from .monitor import collect
-            _emit(collect(config, timeout=args.timeout), args.json)
+            _emit(collect(config, timeout=args.timeout, pool_only=getattr(args, "pool_only", False)), args.json)
             return 0
 
         if command == "monitor":
-            report, code = run_monitor(config, args.state_dir, timeout=args.timeout)
+            report, code = run_monitor(
+                config,
+                args.state_dir,
+                timeout=args.timeout,
+                stratum_check=getattr(args, "stratum_check", False),
+                pool_only=getattr(args, "pool_only", False),
+            )
             _emit(report, args.json)
             return code
 

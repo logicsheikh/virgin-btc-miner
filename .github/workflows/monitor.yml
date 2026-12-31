@@ -15,10 +15,8 @@ concurrency:
 
 jobs:
   monitor:
-    name: Poll public-pool.io, local worker, payouts, and alert
+    name: Pool-only monitor, Stratum check, payout verification (no secrets)
     runs-on: ubuntu-latest
-    env:
-      WORKER_HOST: ${{ secrets.WORKER_HOST }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -28,7 +26,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Validate config
+      - name: Render config from repository variables
         env:
           VBM_BTC_ADDRESS: ${{ vars.VBM_BTC_ADDRESS }}
           VBM_WORKER_NAME: ${{ vars.VBM_WORKER_NAME }}
@@ -46,13 +44,12 @@ jobs:
           PY
           PYTHONPATH=src python3 -m vbm validate --config state/config.json --json
 
-      - name: Run health monitor
-        env:
-          VBM_BTC_ADDRESS: ${{ vars.VBM_BTC_ADDRESS }}
-          VBM_WORKER_NAME: ${{ vars.VBM_WORKER_NAME }}
+      - name: Run pool-only health monitor and Stratum authorization check
         run: |
           set +e
-          PYTHONPATH=src python3 -m vbm monitor --config state/config.json --state-dir state --json > state/report.json
+          PYTHONPATH=src python3 -m vbm monitor \
+            --config state/config.json --state-dir state \
+            --pool-only --stratum-check --json > state/report.json
           echo "MONITOR_EXIT=$?" >> "$GITHUB_ENV"
           set -e
           cat state/report.json
@@ -62,36 +59,6 @@ jobs:
         run: |
           PYTHONPATH=src python3 -m vbm verify-payouts --config state/config.json --state-dir state --json > state/payouts.json || true
           cat state/payouts.json
-
-      - name: Check Stratum V1 authorization from runner
-        continue-on-error: true
-        run: |
-          PYTHONPATH=src python3 -m vbm check-stratum --config state/config.json --json > state/stratum.json || true
-          cat state/stratum.json
-
-      - name: Check authorized Ubuntu worker over SSH
-        if: env.WORKER_HOST != ''
-        continue-on-error: true
-        env:
-          WORKER_USER: ${{ secrets.WORKER_USER }}
-          WORKER_SSH_KEY: ${{ secrets.WORKER_SSH_KEY }}
-          WORKER_KNOWN_HOSTS: ${{ secrets.WORKER_KNOWN_HOSTS }}
-          WORKER_SSH_PORT: ${{ secrets.WORKER_SSH_PORT }}
-        run: |
-          mkdir -p ~/.ssh && chmod 700 ~/.ssh
-          printf '%s\n' "$WORKER_SSH_KEY" > ~/.ssh/id_ed25519
-          chmod 600 ~/.ssh/id_ed25519
-          if [[ -n "$WORKER_KNOWN_HOSTS" ]]; then
-            printf '%s\n' "$WORKER_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          else
-            ssh-keyscan -p "${WORKER_SSH_PORT:-22}" "$WORKER_HOST" >> ~/.ssh/known_hosts
-          fi
-          chmod 600 ~/.ssh/known_hosts
-          ssh -T -p "${WORKER_SSH_PORT:-22}" -o StrictHostKeyChecking=yes \
-            "${WORKER_USER}@${WORKER_HOST}" \
-            'systemctl is-active --quiet virgin-btc-miner && sudo /opt/virgin-btc-miner/scripts/monitor.sh --json' \
-            > state/worker.json || true
-          cat state/worker.json
 
       - name: Upload monitoring artifacts
         uses: actions/upload-artifact@v4
@@ -108,10 +75,11 @@ jobs:
           from pathlib import Path
           report = json.loads(Path("state/report.json").read_text()) if Path("state/report.json").exists() else {}
           payouts = json.loads(Path("state/payouts.json").read_text()) if Path("state/payouts.json").exists() else {}
-          print("## Virgin BTC Miner monitor")
+          print("## Virgin BTC Miner monitor (pool-only, no secrets)")
           print(f"- Address: `{report.get('address', 'unknown')}`")
           print(f"- Status: **{report.get('status', 'unknown')}**")
-          print(f"- systemd active: `{report.get('systemd_active')}`")
+          stratum = report.get("stratum") or {}
+          print(f"- Stratum V1 authorized: `{stratum.get('authorized')}`")
           alerts = report.get("alerts") or []
           print("- Alerts: " + (", ".join(f"`{a['code']}` ({a['severity']})" for a in alerts) if alerts else "none"))
           print(f"- Confirmed payouts: {payouts.get('payout_count', 0)} ({payouts.get('total_confirmed_sats', 0)} sats)")
@@ -136,7 +104,7 @@ jobs:
           import json
           from pathlib import Path
           report = json.loads(Path("state/report.json").read_text())
-          lines = ["Automated health check report:", "", f"Status: **{report['status']}**", ""]
+          lines = ["Automated pool-only health check (GitHub-hosted runner, no secrets):", "", f"Status: **{report['status']}**", ""]
           for alert in report.get("alerts", []):
               lines.append(f"- `{alert['code']}` ({alert['severity']}): {alert['message']}")
           lines += ["", "Pool errors:", "```json", json.dumps(report["pool"].get("errors", []), indent=2), "```"]

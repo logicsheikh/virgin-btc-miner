@@ -12,13 +12,13 @@ public-pool.io is a solo mining pool with no pool fee: when your worker finds a 
 GitHub Repository
        |
        v
-GitHub Actions
+GitHub Actions (`ubuntu-latest`, zero secrets)
        |
        +---- Configuration Validation (validate.yml)
        |
-       +---- Build and Deployment (deploy.yml -> SSH + systemd)
+       +---- Build and Deployment (deploy.yml -> Ubuntu bundle + checksums)
        |
-       +---- Monitoring Automation (monitor.yml -> pool/API/payouts/issues)
+       +---- Monitoring Automation (monitor.yml -> pool/Stratum/payouts/issues)
        |
        v
 Authorized Ubuntu Mining Worker (unprivileged `vbtc` user, systemd)
@@ -65,20 +65,30 @@ Never put wallet seed phrases or private keys in this repository or on the minin
 | `scripts/deploy-miner.sh` | Worker-side deployment entry point |
 | `scripts/monitor.sh` | Worker-side health snapshot |
 | `systemd/` | Hardened miner service + monitor service/timer |
-| `.github/workflows/` | Validation/build, protected SSH deploy, scheduled monitoring |
+| `.github/workflows/` | Validation/build, secret-free Ubuntu deploy bundle, scheduled pool-only monitoring |
 | `tests/` | 46 unit tests covering address/checksum rules, config, APIs, monitoring, payouts, deploy safety |
 
-## Quick start
+## Quick start (no secrets required)
 
-1. Follow [docs/SETUP.md](docs/SETUP.md) to configure GitHub secrets/variables and the production environment.
-2. On the Ubuntu worker: `sudo bash scripts/install-ubuntu.sh`.
-3. Run the **Build and Deployment** workflow with `dry_run: true` first, then with `dry_run: false` and a verified `miner_binary_url` + `miner_binary_sha256`.
+1. Set the two GitHub repository variables (see `github-settings.txt`):
+   `VBM_BTC_ADDRESS=bc1qj4cp09d3cevuazqmv5n97pszluxz0mgvgl4pfs` and `VBM_WORKER_NAME=worker1`. **No repository secrets, SSH keys, or environments are needed.**
+2. Run **Build and Deployment** on `ubuntu-latest` to validate and download the deployment bundle (`ubuntu-deploy-bundle`).
+3. On your own Ubuntu 22.04/24.04 machine:
+   ```bash
+   sudo apt-get update && sudo apt-get install -y git
+   git clone https://github.com/<owner>/virgin-btc-miner.git && cd virgin-btc-miner
+   sudo bash scripts/install-ubuntu.sh
+   sudo env VBM_MINER_BINARY_URL='https://...' VBM_MINER_BINARY_SHA256='<64-hex-sha256>' \
+     /opt/virgin-btc-miner/scripts/deploy-miner.sh --json
+   ```
 4. Verify from the worker:
    ```bash
    sudo /opt/virgin-btc-miner/scripts/monitor.sh --json
    PYTHONPATH=/opt/virgin-btc-miner/src python3 -m vbm check-stratum --config /etc/virgin-btc-miner/config.json
    PYTHONPATH=/opt/virgin-btc-miner/src python3 -m vbm verify-payouts --config /etc/virgin-btc-miner/config.json
    ```
+
+> GitHub-hosted `ubuntu-latest` runners are ephemeral (6-hour job limit) and cryptocurrency mining is disallowed by GitHub's Acceptable Use Policy. Actions therefore validates, builds the deployment bundle, checks Stratum authorization, monitors pool shares, and verifies on-chain payouts — the actual miner runs on your Ubuntu machine via `sudo`, with no secrets.
 
 Local development (no Ubuntu worker required):
 
@@ -87,14 +97,15 @@ make test
 make validate
 make lint
 PYTHONPATH=src python3 -m vbm check-pool --json
+PYTHONPATH=src python3 -m vbm monitor --pool-only --stratum-check --json
 PYTHONPATH=src python3 -m vbm self-check --json
 ```
 
-`check-pool`, `check-stratum`, `self-check`, and `verify-payouts` perform real network calls. They report connection errors honestly instead of returning fabricated mining data.
+`check-pool`, `check-stratum`, `self-check`, `monitor`, and `verify-payouts` perform real network calls. They report connection errors honestly instead of returning fabricated mining data.
 
 ## Monitoring and exit codes
 
-`vbm monitor` writes `state/report.json` and appends to `state/monitor.jsonl`:
+`vbm monitor` writes `state/report.json` and appends to `state/monitor.jsonl`. Add `--pool-only` on GitHub-hosted runners (skips local miner/systemd checks), and `--stratum-check` to include a live Stratum authorization.
 
 | Exit code | Status | Meaning |
 | --- | --- | --- |
@@ -109,7 +120,7 @@ The scheduled GitHub Actions workflow runs every 15 minutes, uploads reports as 
 - Miner runs as unprivileged `vbtc` user under a hardened systemd unit (`NoNewPrivileges`, `ProtectSystem=strict`, no setuid).
 - Miner API bound to loopback only; systemd `EnvironmentFile` is mode `0640` root:`vbtc`.
 - Miner binaries require SHA-256 verification; tarball extraction rejects traversal and symlinks.
-- SSH host key pinning via `WORKER_KNOWN_HOSTS`, GitHub environment protection, and automatic secret masking.
+- No GitHub secrets, SSH keys, or tokens required; Actions uses only repository variables plus the automatic `github.token`.
 - No wallet private keys, no root mining, no unauthenticated remote control.
 
 See [docs/SECURITY.md](docs/SECURITY.md) for details and [docs/POOL_API.md](docs/POOL_API.md) for endpoint notes.

@@ -3,16 +3,8 @@ name: Build and Deployment
 on:
   workflow_dispatch:
     inputs:
-      dry_run:
-        description: "Validate and build only; do not touch the worker"
-        type: boolean
-        default: false
-      restart_miner:
-        description: "Restart the miner systemd unit after deployment"
-        type: boolean
-        default: true
       miner_binary_url:
-        description: "Optional https URL of a miner binary/tarball to install"
+        description: "Optional https URL of a verified miner binary/tarball to include in the bundle"
         type: string
         required: false
       miner_binary_sha256:
@@ -24,18 +16,17 @@ permissions:
   contents: read
 
 concurrency:
-  group: production-deploy
+  group: ubuntu-deploy-bundle
   cancel-in-progress: false
 
 jobs:
   validate:
     uses: ./.github/workflows/validate.yml
 
-  deploy:
-    name: Deploy to authorized Ubuntu worker
+  prepare:
+    name: Build secret-free Ubuntu deployment bundle
     needs: validate
     runs-on: ubuntu-latest
-    environment: production
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -44,20 +35,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-
-      - name: Mask deployment secrets in logs
-        env:
-          WORKER_HOST: ${{ secrets.WORKER_HOST }}
-          WORKER_USER: ${{ secrets.WORKER_USER }}
-          WORKER_SSH_KEY: ${{ secrets.WORKER_SSH_KEY }}
-        run: |
-          for value in "$WORKER_HOST" "$WORKER_USER" "$WORKER_SSH_KEY"; do
-            if [[ -n "$value" ]]; then
-              while IFS= read -r line; do
-                [[ -n "$line" ]] && echo "::add-mask::$line"
-              done <<< "$value"
-            fi
-          done
 
       - name: Download release artifact
         uses: actions/download-artifact@v4
@@ -68,7 +45,7 @@ jobs:
       - name: Verify release checksum
         run: (cd dist && sha256sum -c SHA256SUMS)
 
-      - name: Render and validate worker config from repository variables
+      - name: Render config from repository variables (no secrets required)
         env:
           VBM_BTC_ADDRESS: ${{ vars.VBM_BTC_ADDRESS }}
           VBM_WORKER_NAME: ${{ vars.VBM_WORKER_NAME }}
@@ -84,8 +61,10 @@ jobs:
           Path("dist/config.json").write_text(json.dumps(cfg, indent=2) + "\n")
           PY
           PYTHONPATH=src python3 -m vbm validate --config dist/config.json --json
+          PYTHONPATH=src python3 -m vbm render-env --config dist/config.json > dist/miner.env
+          chmod 600 dist/miner.env
 
-      - name: Check binary input integrity
+      - name: Verify optional miner binary checksum
         env:
           MINER_BINARY_URL: ${{ inputs.miner_binary_url }}
           MINER_BINARY_SHA256: ${{ inputs.miner_binary_sha256 }}
@@ -93,93 +72,45 @@ jobs:
           if [[ -n "$MINER_BINARY_URL" ]]; then
             [[ "$MINER_BINARY_URL" == https://* ]] || { echo "miner_binary_url must use https://"; exit 1; }
             [[ "$MINER_BINARY_SHA256" =~ ^[0-9a-fA-F]{64}$ ]] || { echo "miner_binary_sha256 must be a 64-char hex digest"; exit 1; }
+            mkdir -p dist/bin
+            curl -fsSL "$MINER_BINARY_URL" -o /tmp/vbm-miner.bin
+            echo "$MINER_BINARY_SHA256  /tmp/vbm-miner.bin" | sha256sum -c -
+            chmod 0755 /tmp/vbm-miner.bin
+            BIN_NAME="$(python3 -c 'import json; print(json.load(open("dist/config.json"))["miner"]["binary"].rsplit("/",1)[-1])')"
+            cp /tmp/vbm-miner.bin "dist/bin/$BIN_NAME"
+            echo "Verified miner binary staged as dist/bin/$BIN_NAME"
           fi
 
-      - name: Configure SSH client
-        if: ${{ inputs.dry_run == false }}
-        env:
-          WORKER_SSH_KEY: ${{ secrets.WORKER_SSH_KEY }}
-          WORKER_KNOWN_HOSTS: ${{ secrets.WORKER_KNOWN_HOSTS }}
-          WORKER_HOST: ${{ secrets.WORKER_HOST }}
-          WORKER_SSH_PORT: ${{ secrets.WORKER_SSH_PORT }}
+      - name: Live Stratum and pool check from runner
+        continue-on-error: true
         run: |
-          : "${WORKER_HOST:?secret WORKER_HOST is required}"
-          : "${WORKER_SSH_KEY:?secret WORKER_SSH_KEY is required}"
-          mkdir -p ~/.ssh && chmod 700 ~/.ssh
-          printf '%s\n' "$WORKER_SSH_KEY" > ~/.ssh/id_ed25519
-          chmod 600 ~/.ssh/id_ed25519
-          if [[ -n "$WORKER_KNOWN_HOSTS" ]]; then
-            printf '%s\n' "$WORKER_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          else
-            echo "::warning::WORKER_KNOWN_HOSTS is unset; falling back to ssh-keyscan (set the pinned host key in production)"
-            ssh-keyscan -p "${WORKER_SSH_PORT:-22}" "$WORKER_HOST" >> ~/.ssh/known_hosts
-          fi
-          chmod 600 ~/.ssh/known_hosts
+          PYTHONPATH=src python3 -m vbm self-check --config dist/config.json --json > dist/self-check.json
+          cat dist/self-check.json
 
-      - name: Copy release and config to worker
-        if: ${{ inputs.dry_run == false }}
-        env:
-          WORKER_HOST: ${{ secrets.WORKER_HOST }}
-          WORKER_USER: ${{ secrets.WORKER_USER }}
-          WORKER_SSH_PORT: ${{ secrets.WORKER_SSH_PORT }}
-        run: |
-          PORT="${WORKER_SSH_PORT:-22}"
-          scp -P "$PORT" -o StrictHostKeyChecking=yes \
-            dist/virgin-btc-miner-release.tar.gz dist/config.json \
-            "${WORKER_USER}@${WORKER_HOST}:/tmp/"
+      - name: Upload Ubuntu deployment bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: ubuntu-deploy-bundle
+          path: dist/
+          retention-days: 14
 
-      - name: Build remote deployment script
-        if: ${{ inputs.dry_run == false }}
-        env:
-          MINER_BINARY_URL: ${{ inputs.miner_binary_url }}
-          MINER_BINARY_SHA256: ${{ inputs.miner_binary_sha256 }}
-          RESTART_MINER: ${{ inputs.restart_miner }}
+      - name: Write deployment summary
         run: |
-          # Quote all inputs with %q so no user input is interpreted by the remote shell.
-          printf -v Q_URL '%q' "$MINER_BINARY_URL"
-          printf -v Q_SHA '%q' "$MINER_BINARY_SHA256"
-          if [[ "$RESTART_MINER" == "true" ]]; then
-            Q_RESTART="--restart"
-          else
-            Q_RESTART="--no-restart"
-          fi
-          cat > /tmp/vbm-remote-deploy.sh <<REMOTE
-          #!/usr/bin/env bash
-          set -euo pipefail
-          sudo install -m 0640 -o root -g vbtc /tmp/config.json /etc/virgin-btc-miner/config.json
-          sudo env \
-            VBM_MINER_BINARY_URL=$Q_URL \
-            VBM_MINER_BINARY_SHA256=$Q_SHA \
-            PYTHONPATH=/opt/virgin-btc-miner/src \
-            python3 -m vbm deploy \
-              --config /etc/virgin-btc-miner/config.json \
-              --env-file /etc/virgin-btc-miner/miner.env \
-              --state-dir /var/lib/virgin-btc-miner \
-              --code-archive /tmp/virgin-btc-miner-release.tar.gz \
-              $Q_RESTART --json
-          sudo systemctl is-active --quiet virgin-btc-miner
-          sudo /opt/virgin-btc-miner/scripts/monitor.sh --json > /tmp/vbm-deploy-monitor.json || true
-          cat /tmp/vbm-deploy-monitor.json
-          sudo jq -e '.status != "critical"' /tmp/vbm-deploy-monitor.json
-          REMOTE
-          chmod 600 /tmp/vbm-remote-deploy.sh
-          bash -n /tmp/vbm-remote-deploy.sh
-
-      - name: Deploy on worker and verify health
-        if: ${{ inputs.dry_run == false }}
-        env:
-          WORKER_HOST: ${{ secrets.WORKER_HOST }}
-          WORKER_USER: ${{ secrets.WORKER_USER }}
-          WORKER_SSH_PORT: ${{ secrets.WORKER_SSH_PORT }}
-        run: |
-          PORT="${WORKER_SSH_PORT:-22}"
-          scp -P "$PORT" -o StrictHostKeyChecking=yes /tmp/vbm-remote-deploy.sh \
-            "${WORKER_USER}@${WORKER_HOST}:/tmp/vbm-remote-deploy.sh"
-          ssh -T -p "$PORT" -o StrictHostKeyChecking=yes "${WORKER_USER}@${WORKER_HOST}" \
-            'sudo bash /tmp/vbm-remote-deploy.sh'
-
-      - name: Show dry-run summary
-        if: ${{ inputs.dry_run == true }}
-        run: |
-          PYTHONPATH=src python3 -m vbm deploy --config dist/config.json --dry-run --json
-          echo "Dry run complete: no changes made to the worker."
+          {
+            echo "## Virgin BTC Miner - Ubuntu deployment bundle"
+            echo ""
+            echo "No secrets or SSH keys are required. GitHub-hosted runners are ephemeral and cannot mine continuously (GitHub Acceptable Use Policy); run the miner on your own Ubuntu machine."
+            echo ""
+            echo "On your Ubuntu 22.04/24.04 machine:"
+            echo '```bash'
+            echo "sudo apt-get update && sudo apt-get install -y git"
+            echo "git clone https://github.com/${GITHUB_REPOSITORY}.git"
+            echo "cd virgin-btc-miner"
+            echo "sudo bash scripts/install-ubuntu.sh"
+            echo "sudo install -m 0640 -o root -g vbtc config/config.example.json /etc/virgin-btc-miner/config.json"
+            echo "sudo env VBM_MINER_BINARY_URL='...' VBM_MINER_BINARY_SHA256='...' /opt/virgin-btc-miner/scripts/deploy-miner.sh --json"
+            echo '```'
+            echo ""
+            echo "Configured payout address: \`$(python3 -c 'import json;print(json.load(open("dist/config.json"))["address"])')\`"
+            echo "Stratum username: \`$(python3 -c 'import json;print(json.load(open("dist/config.json"))["address"] + "." + (json.load(open("dist/config.json"))["worker_name"] or ""))')\`"
+          } >> "$GITHUB_STEP_SUMMARY"

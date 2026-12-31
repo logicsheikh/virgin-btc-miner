@@ -1,0 +1,39 @@
+======================================================================
+VIRGIN BTC MINER - GITHUB SETTINGS (NO SECRETS REQUIRED)
+In GitHub: Settings -> Secrets and variables -> Actions
+======================================================================
+
+--- VARIABLES ONLY (already configured) ---
+VBM_BTC_ADDRESS=bc1qj4cp09d3cevuazqmv5n97pszluxz0mgvgl4pfs
+VBM_WORKER_NAME=worker1
+
+--- SECRETS ---
+NONE. Do NOT add any repository secrets.
+No SSH keys, no tokens, no worker credentials are used by GitHub Actions.
+
+--- ENVIRONMENTS ---
+NONE required.
+
+--- ISSUES LABEL ---
+Create label: vbm-alert
+
+--- DERIVED POOL CREDENTIALS (public-pool.io, for reference) ---
+Stratum V1 URL: stratum+tcp://public-pool.io:3333
+Stratum V1 TLS: stratum+ssl://public-pool.io:4333
+Stratum V2 URL: stratum2+tcp://public-pool.io:23330/9c4zpyJ2ndm4e8sP2uNc1VNCGxYjqaxWS6wUCjk8zFj6njFquH6
+V2 authority public key: 9c4zpyJ2ndm4e8sP2uNc1VNCGxYjqaxWS6wUCjk8zFj6njFquH6
+Stratum username: bc1qj4cp09d3cevuazqmv5n97pszluxz0mgvgl4pfs.worker1
+Stratum password: x
+
+--- LOCAL UBUNTU WORKER (no secrets, run with sudo on your own machine) ---
+sudo bash scripts/install-ubuntu.sh
+sudo env VBM_MINER_BINARY_URL='https://...' VBM_MINER_BINARY_SHA256='<64-hex-sha256>' \
+  /opt/virgin-btc-miner/scripts/deploy-miner.sh --json
+sudo /opt/virgin-btc-miner/scripts/monitor.sh --json
+
+======================================================================
+GitHub-hosted ubuntu-latest runners are ephemeral (6-hour limit) and
+cannot run continuous mining under GitHub's Acceptable Use Policy.
+They are used for validation, bundle build, pool/Stratum checks,
+monitoring, and payout verification only.
+======================================================================

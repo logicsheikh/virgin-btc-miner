@@ -2,11 +2,10 @@
 
 ## Secrets and credentials
 
-- **Never commit** SSH private keys, wallet seed phrases, wallet private keys, or filled-in `miner.env` files. `.gitignore` excludes `*.env` (except `config/miner.example.env`) and `config/config.json`.
+- **No GitHub secrets are required.** Actions uses only the two public repository variables (`VBM_BTC_ADDRESS`, `VBM_WORKER_NAME`) and the automatic `github.token` (read-only contents + issues write). Do not add personal access tokens, SSH keys, or wallet keys as repository secrets.
+- **Never commit** wallet seed phrases, wallet private keys, or filled-in `miner.env` files. `.gitignore` excludes `*.env` (except `config/miner.example.env`) and `config/config.json`.
 - The Bitcoin payout address is public information and is used as the Stratum username; it is not a secret.
-- GitHub Actions reads `WORKER_HOST`, `WORKER_USER`, `WORKER_SSH_KEY`, and `WORKER_KNOWN_HOSTS` from the protected `production` environment and masks them in logs.
-- Pin `WORKER_KNOWN_HOSTS`; `ssh-keyscan` fallback is a last resort and emits a warning.
-- Workflow inputs are passed via `env` (never interpolated directly into `run:` scripts) and quoted with `printf '%q'` before being written to the remote deployment script.
+- Workflow inputs are passed via `env` (never interpolated directly into `run:` scripts).
 
 ## Worker isolation
 
@@ -24,10 +23,9 @@
 
 ## Recommended hardening
 
-1. Enable GitHub environment required reviewers on `production`.
-2. Restrict the SSH key to the worker's IP and command scope where possible; use `authorized_keys` options (`from=`, `no-pty`).
-3. Keep the worker OS and miner firmware updated; apply host firewall rules limiting inbound traffic to SSH.
-4. If you manage significant hashrate or funds, monitor alert issues and confirm payouts with independent on-chain data before trusting pool summaries.
+1. Keep the Ubuntu worker's SSH access limited to your own key and firewall rules limiting inbound traffic to SSH.
+2. Keep the worker OS and miner firmware updated; apply UFW (`VBM_CONFIGURE_UFW=1`) to block external access to miner API ports.
+3. If you manage significant hashrate or funds, monitor alert issues and confirm payouts with independent on-chain data before trusting pool summaries.
 
 ## Reporting vulnerabilities
 
