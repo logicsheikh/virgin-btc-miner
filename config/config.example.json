@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "address": "bc1qj4cp09d3cevuazqmv5n97pszluxz0mgvgl4pfs",
+  "worker_name": "worker1",
+  "network": "mainnet",
+  "pool": {
+    "name": "public-pool.io",
+    "stratum_host": "public-pool.io",
+    "stratum_port": 3333,
+    "stratum_tls_port": 4333,
+    "v2_port": 23330,
+    "v2_authority_pubkey": "9c4zpyJ2ndm4e8sP2uNc1VNCGxYjqaxWS6wUCjk8zFj6njFquH6",
+    "api_base_url": "https://public-pool.io",
+    "password": "x",
+    "tls": false,
+    "stratum_protocol": "v1"
+  },
+  "miner": {
+    "kind": "cgminer",
+    "binary": "/opt/virgin-btc-miner/bin/cgminer",
+    "api_bind": "127.0.0.1:4028",
+    "extra_args": [],
+    "expected_hashrate_gh_s": null
+  },
+  "monitor": {
+    "interval_seconds": 900,
+    "min_expected_hashrate_gh_s": 0.000001,
+    "max_rejected_ratio": 0.05,
+    "max_stale_seconds": 3600,
+    "min_accepted_shares": 1,
+    "payout_api": "mempool.space",
+    "mempool_api_base": "https://mempool.space"
+  },
+  "systemd": {
+    "service_name": "virgin-btc-miner",
+    "user": "vbtc"
+  }
+}

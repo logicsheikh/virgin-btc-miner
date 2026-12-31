@@ -1,0 +1,34 @@
+[Unit]
+Description=Virgin BTC Miner (public-pool.io Stratum worker)
+Documentation=https://github.com/virgin-btc-miner/virgin-btc-miner
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=vbtc
+Group=vbtc
+EnvironmentFile=/etc/virgin-btc-miner/miner.env
+ExecStart=/usr/bin/python3 /opt/virgin-btc-miner/src/vbm/miner_runner.py
+WorkingDirectory=/var/lib/virgin-btc-miner
+Restart=always
+RestartSec=10
+TimeoutStopSec=30
+KillSignal=SIGTERM
+LimitNOFILE=65536
+UMask=0027
+
+# Sandboxing: miner runs unprivileged, no setuid, read-only system.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+ProtectClock=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/virgin-btc-miner /var/log/virgin-btc-miner
+
+[Install]
+WantedBy=multi-user.target

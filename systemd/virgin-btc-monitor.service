@@ -1,0 +1,17 @@
+[Unit]
+Description=Virgin BTC Miner health monitor
+After=network-online.target virgin-btc-miner.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=vbtc
+Group=vbtc
+Environment=PYTHONPATH=/opt/virgin-btc-miner/src
+ExecStart=/usr/bin/python3 -m vbm monitor --config /etc/virgin-btc-miner/config.json --state-dir /var/lib/virgin-btc-miner --json
+WorkingDirectory=/opt/virgin-btc-miner
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/virgin-btc-miner

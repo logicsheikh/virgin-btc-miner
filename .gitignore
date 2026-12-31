@@ -1,0 +1,28 @@
+# Local secrets and rendered runtime configuration
+.env
+*.env
+!config/miner.example.env
+/etc/
+config/config.json
+
+# Runtime state, logs, artifacts
+state/
+var/
+logs/
+*.jsonl
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store

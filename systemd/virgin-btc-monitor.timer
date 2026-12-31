@@ -1,0 +1,12 @@
+[Unit]
+Description=Run Virgin BTC Miner health check every 15 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+RandomizedDelaySec=60
+Persistent=true
+Unit=virgin-btc-monitor.service
+
+[Install]
+WantedBy=timers.target

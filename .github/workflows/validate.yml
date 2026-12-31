@@ -1,0 +1,76 @@
+name: Configuration Validation and Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate config, code, and shell scripts
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate JSON and YAML syntax
+        run: |
+          python -m pip install --quiet pyyaml
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          import yaml
+          for path in Path(".").glob("config/*.json"):
+              json.loads(path.read_text())
+              print(f"JSON OK: {path}")
+          for path in Path(".github/workflows").glob("*.yml"):
+              yaml.safe_load(path.read_text())
+              print(f"YAML OK: {path}")
+          PY
+
+      - name: Validate configuration and payout address
+        run: |
+          PYTHONPATH=src python3 -m vbm validate --config config/config.example.json --json
+          PYTHONPATH=src python3 -m vbm miner-argv --config config/config.example.json
+
+      - name: Run unit tests
+        run: PYTHONPATH=src python3 -m unittest discover -s tests -v
+
+      - name: ShellCheck
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq shellcheck
+          shellcheck scripts/*.sh
+
+  build:
+    name: Build release artifact
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build release tarball with SHA-256 checksums
+        run: |
+          mkdir -p dist
+          tar -czf dist/virgin-btc-miner-release.tar.gz \
+            src/vbm systemd scripts config/config.example.json pyproject.toml README.md LICENSE
+          (cd dist && sha256sum virgin-btc-miner-release.tar.gz > SHA256SUMS)
+          cat dist/SHA256SUMS
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: virgin-btc-miner-release
+          path: dist/
+          retention-days: 14

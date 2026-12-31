@@ -1,0 +1,150 @@
+name: Monitoring Automation
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: production-monitor
+  cancel-in-progress: false
+
+jobs:
+  monitor:
+    name: Poll public-pool.io, local worker, payouts, and alert
+    runs-on: ubuntu-latest
+    env:
+      WORKER_HOST: ${{ secrets.WORKER_HOST }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate config
+        env:
+          VBM_BTC_ADDRESS: ${{ vars.VBM_BTC_ADDRESS }}
+          VBM_WORKER_NAME: ${{ vars.VBM_WORKER_NAME }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          cfg = json.loads(Path("config/config.example.json").read_text())
+          if os.environ.get("VBM_BTC_ADDRESS"):
+              cfg["address"] = os.environ["VBM_BTC_ADDRESS"].strip()
+          if os.environ.get("VBM_WORKER_NAME"):
+              cfg["worker_name"] = os.environ["VBM_WORKER_NAME"].strip()
+          Path("state").mkdir(exist_ok=True)
+          Path("state/config.json").write_text(json.dumps(cfg, indent=2) + "\n")
+          PY
+          PYTHONPATH=src python3 -m vbm validate --config state/config.json --json
+
+      - name: Run health monitor
+        env:
+          VBM_BTC_ADDRESS: ${{ vars.VBM_BTC_ADDRESS }}
+          VBM_WORKER_NAME: ${{ vars.VBM_WORKER_NAME }}
+        run: |
+          set +e
+          PYTHONPATH=src python3 -m vbm monitor --config state/config.json --state-dir state --json > state/report.json
+          echo "MONITOR_EXIT=$?" >> "$GITHUB_ENV"
+          set -e
+          cat state/report.json
+
+      - name: Verify on-chain payouts
+        continue-on-error: true
+        run: |
+          PYTHONPATH=src python3 -m vbm verify-payouts --config state/config.json --state-dir state --json > state/payouts.json || true
+          cat state/payouts.json
+
+      - name: Check Stratum V1 authorization from runner
+        continue-on-error: true
+        run: |
+          PYTHONPATH=src python3 -m vbm check-stratum --config state/config.json --json > state/stratum.json || true
+          cat state/stratum.json
+
+      - name: Check authorized Ubuntu worker over SSH
+        if: env.WORKER_HOST != ''
+        continue-on-error: true
+        env:
+          WORKER_USER: ${{ secrets.WORKER_USER }}
+          WORKER_SSH_KEY: ${{ secrets.WORKER_SSH_KEY }}
+          WORKER_KNOWN_HOSTS: ${{ secrets.WORKER_KNOWN_HOSTS }}
+          WORKER_SSH_PORT: ${{ secrets.WORKER_SSH_PORT }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$WORKER_SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          if [[ -n "$WORKER_KNOWN_HOSTS" ]]; then
+            printf '%s\n' "$WORKER_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            ssh-keyscan -p "${WORKER_SSH_PORT:-22}" "$WORKER_HOST" >> ~/.ssh/known_hosts
+          fi
+          chmod 600 ~/.ssh/known_hosts
+          ssh -T -p "${WORKER_SSH_PORT:-22}" -o StrictHostKeyChecking=yes \
+            "${WORKER_USER}@${WORKER_HOST}" \
+            'systemctl is-active --quiet virgin-btc-miner && sudo /opt/virgin-btc-miner/scripts/monitor.sh --json' \
+            > state/worker.json || true
+          cat state/worker.json
+
+      - name: Upload monitoring artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: vbm-monitor-report
+          path: state/
+          retention-days: 14
+
+      - name: Write job summary
+        if: always()
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          from pathlib import Path
+          report = json.loads(Path("state/report.json").read_text()) if Path("state/report.json").exists() else {}
+          payouts = json.loads(Path("state/payouts.json").read_text()) if Path("state/payouts.json").exists() else {}
+          print("## Virgin BTC Miner monitor")
+          print(f"- Address: `{report.get('address', 'unknown')}`")
+          print(f"- Status: **{report.get('status', 'unknown')}**")
+          print(f"- systemd active: `{report.get('systemd_active')}`")
+          alerts = report.get("alerts") or []
+          print("- Alerts: " + (", ".join(f"`{a['code']}` ({a['severity']})" for a in alerts) if alerts else "none"))
+          print(f"- Confirmed payouts: {payouts.get('payout_count', 0)} ({payouts.get('total_confirmed_sats', 0)} sats)")
+          for payout in (payouts.get("new_payouts") or []):
+              print(f"- **New payout**: {payout['amount_sats']} sats, tx `{payout['txid']}`, confirmations `{payout['confirmations']}`")
+          PY
+
+      - name: Deduplicated alert issue management
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          STATUS="$(jq -r '.status // "unknown"' state/report.json)"
+          TITLE="Virgin BTC Miner alert: $STATUS"
+          OPEN_ISSUE="$(gh issue list --label vbm-alert --state open --search "$TITLE in:title" --json number --jq '.[0].number // empty')"
+          if [[ "$STATUS" == "healthy" ]]; then
+            if [[ -n "$OPEN_ISSUE" ]]; then
+              gh issue close "$OPEN_ISSUE" --comment "Miner health restored to healthy."
+            fi
+            exit 0
+          fi
+          BODY="$(python3 - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("state/report.json").read_text())
+          lines = ["Automated health check report:", "", f"Status: **{report['status']}**", ""]
+          for alert in report.get("alerts", []):
+              lines.append(f"- `{alert['code']}` ({alert['severity']}): {alert['message']}")
+          lines += ["", "Pool errors:", "```json", json.dumps(report["pool"].get("errors", []), indent=2), "```"]
+          print("\n".join(lines))
+          PY
+          )"
+          if [[ -n "$OPEN_ISSUE" ]]; then
+            gh issue comment "$OPEN_ISSUE" --body "$BODY"
+          else
+            gh issue create --title "$TITLE" --label vbm-alert --body "$BODY"
+          fi
