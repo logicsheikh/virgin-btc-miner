@@ -55,5 +55,6 @@ Solo pool payouts are the full block reward plus transaction fees; the tool neve
 
 - cgminer/bfminer: loopback socket API (`127.0.0.1:4028`) using `summary` and `pools` commands, supporting both JSON and legacy text formats.
 - cpuminer: loopback HTTP API (`127.0.0.1:4048`, `--api-bind`).
+- cpu-python (built-in): writes `cpu-miner.json` in the state directory with hashrate, accepted/rejected shares, difficulty, active pool, and freshness timestamp.
 
-Both paths normalize hashrate to H/s, accepted/rejected share counts, and active pool URL so alert rules work uniformly.
+All paths normalize hashrate to H/s, accepted/rejected share counts, and active pool URL so alert rules work uniformly.

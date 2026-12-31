@@ -27,7 +27,24 @@ Every push to `main` automatically runs **Build and Deployment** with no inputs 
 
 **Actions → Monitoring Automation** runs every 15 minutes with `--pool-only --stratum-check`, verifies on-chain payouts, uploads reports, and creates/updates/closes a `vbm-alert` issue.
 
-## 4. Provision and deploy on your Ubuntu machine
+## 4. One-command quickstart on your Ubuntu machine
+
+```bash
+sudo apt-get update && sudo apt-get install -y git
+git clone https://github.com/<owner>/virgin-btc-miner.git
+cd virgin-btc-miner
+sudo bash scripts/quickstart-ubuntu.sh
+```
+
+With no binary supplied, quickstart sets `miner.kind = "cpu-python"` and starts the built-in Python Stratum V1 CPU miner under the hardened `virgin-btc-miner.service`. It connects to `stratum+tcp://public-pool.io:3333` as `bc1qj4cp09d3cevuazqmv5n97pszluxz0mgvgl4pfs.worker1`, performs real SHA-256d hashing, and submits shares. Your wallet page at `https://web.public-pool.io/#miner/bc1qj4cp09d3cevuazqmv5n97pszluxz0mgvgl4pfs` will show an active worker once connected.
+
+> CPU mining is for verifying the pipeline only: at current Bitcoin difficulty it will not realistically find a block or earn a payout. For real mining, pass a checksum-verified ASIC binary:
+> ```bash
+> sudo env VBM_MINER_BINARY_URL='https://...' VBM_MINER_BINARY_SHA256='<64-hex-digest>' \
+>   bash scripts/quickstart-ubuntu.sh
+> ```
+
+## 5. Manual provisioning and ASIC deployment
 
 ```bash
 sudo apt-get update && sudo apt-get install -y git
@@ -68,7 +85,7 @@ PYTHONPATH=/opt/virgin-btc-miner/src python3 -m vbm miner-argv \
   --config /etc/virgin-btc-miner/config.json
 ```
 
-## 5. Verify real pool connectivity
+## 6. Verify real pool connectivity
 
 ```bash
 PYTHONPATH=/opt/virgin-btc-miner/src python3 -m vbm validate \
@@ -90,7 +107,7 @@ PYTHONPATH=/opt/virgin-btc-miner/src python3 -m vbm verify-payouts \
 
 `check-stratum` confirms the pool accepts `<address>.<worker1>` with password `x`. That proves credentials are valid, not that shares or blocks have been found.
 
-## 6. Worker operations
+## 7. Worker operations
 
 ```bash
 sudo systemctl status virgin-btc-miner
@@ -105,25 +122,26 @@ sudo /opt/virgin-btc-miner/scripts/monitor.sh --json
 
 State files: `/var/lib/virgin-btc-miner/{report.json,monitor.jsonl,payouts.json,deploy.json}`.
 
-## 7. TLS and Stratum V2
+## 8. TLS and Stratum V2
 
 - **V1 TLS:** set `"pool": { "tls": true }` in `/etc/virgin-btc-miner/config.json` for `stratum+ssl://public-pool.io:4333`.
 - **Stratum V2:** set `"pool": { "stratum_protocol": "v2" }` for `stratum2+tcp://public-pool.io:23330/9c4zpyJ2ndm4e8sP2uNc1VNCGxYjqaxWS6wUCjk8zFj6njFquH6` (SV2-capable miner only; verify the authority key with the pool operator). `vbm check-stratum` checks V1 specifically.
 
 After manual edits, re-run `vbm validate` and restart the service.
 
-## 8. Miner kinds
+## 9. Miner kinds
 
 | Kind | Typical binary | API |
 | --- | --- | --- |
 | `cgminer` | Antminer cgminer forks | Socket API on `127.0.0.1:4028` (JSON or text) |
 | `bfminer` | bfminer-based firmware | Socket API on `127.0.0.1:4028` |
 | `cpuminer` | `cpuminer-opt` | HTTP API on `127.0.0.1:4048` (`--api-bind`) |
+| `cpu-python` | Built-in `vbm cpu-miner` (`/usr/bin/python3`) | `cpu-miner.json` in the state directory |
 | `custom` | Any miner | `extra_args` placeholders: `{stratum_url}`, `{username}`, `{password}`, `{address}`, `{api_bind}`, `{api_host}`, `{api_port}` |
 
 Firmware flags vary by vendor; inspect `vbm miner-argv` and adjust `miner.kind` / `extra_args` to match your binary.
 
-## 9. Troubleshooting
+## 10. Troubleshooting
 
 | Symptom | Check |
 | --- | --- |

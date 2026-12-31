@@ -82,8 +82,9 @@ jobs:
             echo "sudo apt-get update && sudo apt-get install -y git"
             echo "git clone https://github.com/${GITHUB_REPOSITORY}.git"
             echo "cd virgin-btc-miner"
-            echo "sudo bash scripts/install-ubuntu.sh"
-            echo "sudo env VBM_MINER_BINARY_URL='https://...' VBM_MINER_BINARY_SHA256='<64-hex-sha256>' /opt/virgin-btc-miner/scripts/deploy-miner.sh --json"
+            echo "sudo bash scripts/quickstart-ubuntu.sh"
+            echo "# Or with a verified ASIC binary:"
+            echo "sudo env VBM_MINER_BINARY_URL='https://...' VBM_MINER_BINARY_SHA256='<64-hex-sha256>' bash scripts/quickstart-ubuntu.sh"
             echo '```'
             echo ""
             echo "Configured payout address: \`$(python3 -c 'import json;print(json.load(open("dist/config.json"))["address"])')\`"
