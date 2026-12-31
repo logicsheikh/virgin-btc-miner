@@ -21,6 +21,16 @@ bash "$REPO_ROOT/scripts/install-ubuntu.sh"
 
 if [[ -n "${VBM_MINER_BINARY_URL:-}" || -n "${VBM_MINER_BINARY_SOURCE:-}" ]]; then
     log "installing checksum-verified miner binary"
+    python3 - <<'PY'
+import json
+from pathlib import Path
+path = Path("/etc/virgin-btc-miner/config.json")
+cfg = json.loads(path.read_text())
+if cfg["miner"]["kind"] == "cpu-python":
+    cfg["miner"]["kind"] = "cgminer"
+    cfg["miner"]["binary"] = "/opt/virgin-btc-miner/bin/cgminer"
+    path.write_text(json.dumps(cfg, indent=2) + "\n")
+PY
     bash "$REPO_ROOT/scripts/deploy-miner.sh" --json
 else
     log "no miner binary supplied; enabling built-in Stratum V1 CPU miner"

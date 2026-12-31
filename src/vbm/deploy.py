@@ -95,6 +95,8 @@ def install_miner_binary(
         if not target.is_file() or not os.access(target, os.X_OK):
             raise DeployError(f"miner binary {target} is missing or not executable; provide VBM_MINER_BINARY_URL + VBM_MINER_BINARY_SHA256 or VBM_MINER_BINARY_SOURCE")
         return target
+    if target.parent in (Path("/bin"), Path("/usr/bin"), Path("/sbin"), Path("/usr/sbin")):
+        raise DeployError(f"refusing to install a miner binary over system directory {target.parent}")
     if url and not sha256:
         raise DeployError("VBM_MINER_BINARY_SHA256 is required when using VBM_MINER_BINARY_URL")
     if sha256 and len(sha256.strip()) != 64:

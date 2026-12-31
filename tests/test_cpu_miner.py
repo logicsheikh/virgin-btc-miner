@@ -1,6 +1,8 @@
 import hashlib
 import json
+import socket
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -35,12 +37,16 @@ def sample_job():
 
 
 class FakeConnection:
-    def __init__(self):
+    def __init__(self, accepted=True):
         self.sent = []
+        self.accepted = accepted
 
     def send(self, message):
         self.sent.append(message)
         return 99
+
+    def read_messages(self, wait=0.05):
+        return [{"id": 99, "result": self.accepted, "error": None}]
 
 
 class TestCpuMiner(unittest.TestCase):
@@ -86,8 +92,9 @@ class TestCpuMiner(unittest.TestCase):
             miner.extranonce2_size = 4
             miner.difficulty = 1e-100  # target > 2^256: first hash always qualifies
             conn = FakeConnection()
-            pending = {99: {"id": 99, "result": True, "error": None}}
-            miner._mine_burst(conn, sample_job(), pending)
+            waiting = set()
+            responses = {}
+            miner._mine_burst(conn, sample_job(), waiting, responses)
             self.assertEqual(miner.accepted, 1)
             self.assertEqual(miner.hashes, 1)
             self.assertEqual(len(conn.sent), 1)
@@ -98,6 +105,69 @@ class TestCpuMiner(unittest.TestCase):
             self.assertEqual(len(submit["params"][2]), 8)
             self.assertEqual(len(submit["params"][4]), 8)
             self.assertEqual(miner.status(True)["active_pool"], stratum_url(self.config, protocol="v1"))
+
+    def test_end_to_end_loopback_stratum_session(self):
+        """Full subscribe -> authorize -> notify -> submit -> accepted over loopback."""
+        import vbm.cpu_miner as cm
+
+        server = socket.socket()
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+        port = server.getsockname()[1]
+        received = {}
+
+        def serve():
+            conn, _ = server.accept()
+            stream = conn.makefile("rwb")
+            try:
+                while True:
+                    line = stream.readline()
+                    if not line:
+                        break
+                    msg = json.loads(line)
+                    method = msg.get("method")
+                    if method == "mining.subscribe":
+                        stream.write((json.dumps({"id": msg["id"], "result": [["mining.notify", "abc"], "deadbeef", 4], "error": None}) + "\n").encode())
+                        stream.write((json.dumps({"id": None, "method": "mining.set_difficulty", "params": [1]}) + "\n").encode())
+                        stream.write((json.dumps({"id": None, "method": "mining.notify", "params": [
+                            "job-1", "00" * 32, "0100000001" + "00" * 20, "ffffffff0100f2052a01000000",
+                            [], "20000000", "1d00ffff", "65a0b0c0", True,
+                        ]}) + "\n").encode())
+                    elif method == "mining.authorize":
+                        received["auth"] = msg["params"]
+                        stream.write((json.dumps({"id": msg["id"], "result": True, "error": None}) + "\n").encode())
+                    elif method == "mining.submit":
+                        received["submit"] = msg["params"]
+                        stream.write((json.dumps({"id": msg["id"], "result": True, "error": None}) + "\n").encode())
+                    stream.flush()
+            except (ConnectionResetError, OSError):
+                pass
+            conn.close()
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        cfg = load_config(EXAMPLE)
+        cfg["pool"]["stratum_host"] = "127.0.0.1"
+        cfg["pool"]["stratum_port"] = port
+        cfg["pool"]["tls"] = False
+        original = cm.target_for_difficulty
+        cm.target_for_difficulty = lambda _difficulty: 1 << 256
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                miner = CpuMiner(cfg, tmp, max_hashes=1)
+                code = miner.run()
+                status = json.loads((Path(tmp) / "cpu-miner.json").read_text())
+        finally:
+            cm.target_for_difficulty = original
+            server.close()
+        self.assertEqual(code, 0)
+        self.assertEqual(received["auth"], [stratum_username(cfg), "x"])
+        self.assertEqual(received["submit"][0], stratum_username(cfg))
+        self.assertEqual(received["submit"][1], "job-1")
+        self.assertEqual(miner.accepted, 1)
+        self.assertEqual(status["accepted_shares"], 1)
+        self.assertFalse(status["running"])
 
     def test_cpu_python_status_fresh_and_stale(self):
         with tempfile.TemporaryDirectory() as tmp:

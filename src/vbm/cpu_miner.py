@@ -192,7 +192,8 @@ class CpuMiner:
     def write_status(self, running: bool) -> None:
         state.write_json_atomic(state.ensure_dir(self.state_dir) / "cpu-miner.json", self.status(running))
 
-    def _handle_message(self, conn: StratumConnection, msg: dict[str, Any], pending: dict[int, dict[str, Any]]) -> None:
+    def _handle_message(self, conn: StratumConnection, msg: dict[str, Any],
+                        waiting: set[int], responses: dict[int, dict[str, Any]]) -> None:
         method = msg.get("method")
         if method == "mining.set_difficulty":
             params = msg.get("params") or []
@@ -217,26 +218,28 @@ class CpuMiner:
         if method == "mining.ping" and msg.get("id") is not None:
             conn.send({"id": msg["id"], "result": [], "error": None})
             return
-        if "id" in msg and msg["id"] in pending:
-            pending[msg["id"]] = msg
+        if msg.get("id") in waiting:
+            responses[msg["id"]] = msg
+            waiting.discard(msg["id"])
 
     def _session(self, conn: StratumConnection) -> None:
         conn.connect()
-        pending: dict[int, dict[str, Any]] = {}
+        waiting: set[int] = set()
+        responses: dict[int, dict[str, Any]] = {}
 
         sub_id = conn.send({"method": "mining.subscribe", "params": ["virgin-btc-miner/0.1.0"]})
-        pending[sub_id] = {}
+        waiting.add(sub_id)
         auth_id = conn.send({"method": "mining.authorize", "params": [self.username, self.password]})
-        pending[auth_id] = {}
+        waiting.add(auth_id)
 
         deadline = time.monotonic() + 15.0
-        while (sub_id not in pending or pending[sub_id] == {}) or (auth_id not in pending or pending[auth_id] == {}):
+        while sub_id in waiting or auth_id in waiting:
             if time.monotonic() > deadline or self.stop_requested:
                 raise CpuMinerError("Stratum subscribe/authorize timed out")
             for msg in conn.read_messages(wait=0.2):
-                self._handle_message(conn, msg, pending)
+                self._handle_message(conn, msg, waiting, responses)
 
-        sub, auth = pending[sub_id], pending[auth_id]
+        sub, auth = responses[sub_id], responses[auth_id]
         if sub.get("error") or not sub.get("result"):
             raise CpuMinerError(f"mining.subscribe rejected: {sub.get('error')}")
         if auth.get("error") or auth.get("result") is not True:
@@ -252,17 +255,18 @@ class CpuMiner:
 
         while not self.stop_requested and (self.max_hashes is None or self.hashes < self.max_hashes):
             for msg in conn.read_messages(wait=IDLE_SELECT_SECONDS):
-                self._handle_message(conn, msg, pending)
+                self._handle_message(conn, msg, waiting, responses)
             job = self.job
             if job is None:
                 continue
-            self._mine_burst(conn, job, pending)
+            self._mine_burst(conn, job, waiting, responses)
             now = time.monotonic()
             if now - self.last_status_at >= 10.0:
                 self.last_status_at = now
                 self.write_status(running=True)
 
-    def _mine_burst(self, conn: StratumConnection, job: dict[str, Any], pending: dict[int, dict[str, Any]]) -> None:
+    def _mine_burst(self, conn: StratumConnection, job: dict[str, Any],
+                    waiting: set[int], responses: dict[int, dict[str, Any]]) -> None:
         self.extranonce2_counter = (self.extranonce2_counter + 1) % (1 << (8 * self.extranonce2_size))
         extranonce2 = self.extranonce2_counter.to_bytes(self.extranonce2_size, "little").hex()
         root = merkle_root_from_notify(
@@ -287,18 +291,19 @@ class CpuMiner:
                     "method": "mining.submit",
                     "params": [self.username, job["job_id"], extranonce2, job["ntime"], nonce_hex],
                 })
-                pending.setdefault(sub_id, {})
+                waiting.add(sub_id)
                 print(f"[cpu-miner] submitted share nonce={nonce_hex} difficulty={self.difficulty:g}", flush=True)
-                self._drain_response(conn, sub_id, pending)
+                self._drain_response(conn, sub_id, waiting, responses)
                 if self.max_hashes is not None and self.hashes >= self.max_hashes:
                     return
 
-    def _drain_response(self, conn: StratumConnection, msg_id: int, pending: dict[int, dict[str, Any]]) -> None:
+    def _drain_response(self, conn: StratumConnection, msg_id: int,
+                        waiting: set[int], responses: dict[int, dict[str, Any]]) -> None:
         deadline = time.monotonic() + 5.0
-        while msg_id not in pending and time.monotonic() < deadline:
+        while msg_id not in responses and time.monotonic() < deadline:
             for msg in conn.read_messages(wait=0.2):
-                self._handle_message(conn, msg, pending)
-        response = pending.pop(msg_id, None)
+                self._handle_message(conn, msg, waiting, responses)
+        response = responses.pop(msg_id, None)
         if response and response.get("result") is True:
             self.accepted += 1
             print(f"[cpu-miner] share accepted (total={self.accepted}, rejected={self.rejected})", flush=True)
@@ -311,7 +316,7 @@ class CpuMiner:
         signal.signal(signal.SIGINT, self.request_stop)
         backoff = 2.0
         try:
-            while not self.stop_requested:
+            while not self.stop_requested and (self.max_hashes is None or self.hashes < self.max_hashes):
                 conn = StratumConnection(self.host, self.port, tls=self.config["pool"]["tls"])
                 try:
                     self._session(conn)
