@@ -60,6 +60,9 @@ def build_parser() -> argparse.ArgumentParser:
             child.add_argument("--pool-only", action="store_true", help="check pool API/Stratum/payouts only (no local miner)")
         if name == "monitor":
             child.add_argument("--stratum-check", action="store_true", help="include a live Stratum V1 authorization check")
+    cpu_parser = sub.add_parser("cpu-miner", help="run the built-in Stratum V1 SHA-256d CPU miner")
+    add_common(cpu_parser, suppressed=True)
+    cpu_parser.add_argument("--max-hashes", type=int, default=None, help="stop after N hashes (for testing)")
     deploy_parser = sub.add_parser("deploy", help="install miner binary, render env, and restart systemd unit")
     add_common(deploy_parser, suppressed=True)
     deploy_parser.add_argument("--source", help="local miner binary or tarball")
@@ -137,6 +140,10 @@ def main(argv: list[str] | None = None) -> int:
         if command == "miner-argv":
             _emit(build_miner_argv(config), args.json)
             return 0
+
+        if command == "cpu-miner":
+            from .cpu_miner import run_cpu_miner
+            return run_cpu_miner(args.config, args.state_dir, max_hashes=args.max_hashes)
 
         if command == "deploy":
             from .deploy import DeployError, deploy

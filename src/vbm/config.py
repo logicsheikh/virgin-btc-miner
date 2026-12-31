@@ -14,7 +14,7 @@ from .address import AddressError, validate_address, validate_worker_name
 HOSTNAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
 NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
-MINER_KINDS = frozenset({"cgminer", "bfminer", "cpuminer", "custom"})
+MINER_KINDS = frozenset({"cgminer", "bfminer", "cpuminer", "cpu-python", "custom"})
 STRATUM_PROTOCOLS = frozenset({"v1", "v2"})
 PAYOUT_APIS = frozenset({"mempool.space", "none"})
 

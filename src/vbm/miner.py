@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import socket
 import time
+from pathlib import Path
 from typing import Any
 from urllib.error import URLError
 from urllib.request import urlopen
@@ -183,10 +185,42 @@ def _to_int(value: Any) -> int | None:
         return None
 
 
-def get_miner_status(config: dict[str, Any], timeout: float = 5.0) -> dict[str, Any]:
+def cpu_python_status(state_dir: str | Path, max_age_seconds: float = 60.0) -> dict[str, Any]:
+    """Read status written by the built-in Python CPU miner."""
+    path = Path(state_dir) / "cpu-miner.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"api": "cpu-python", "reachable": False, "error": f"no CPU miner status at {path}"}
+    if not isinstance(data, dict):
+        return {"api": "cpu-python", "reachable": False, "error": "invalid CPU miner status"}
+    try:
+        updated = time.strptime(data.get("updated_at", ""), "%Y-%m-%dT%H:%M:%SZ")
+        age = time.time() - time.mktime(updated)
+    except (TypeError, ValueError):
+        age = float("inf")
+    reachable = bool(data.get("running")) and age <= max_age_seconds
+    return {
+        "api": "cpu-python",
+        "reachable": reachable,
+        "hashrate_hs": data.get("hashrate_hs"),
+        "accepted_shares": data.get("accepted_shares", 0),
+        "rejected_shares": data.get("rejected_shares", 0),
+        "active_pool": data.get("active_pool"),
+        "difficulty": data.get("difficulty"),
+        "hashes": data.get("hashes"),
+        "error": data.get("error") if not reachable else None,
+    }
+
+
+def get_miner_status(config: dict[str, Any], timeout: float = 5.0,
+                     state_dir: str | Path | None = None) -> dict[str, Any]:
     host, _, port_text = config["miner"]["api_bind"].rpartition(":")
     port = int(port_text)
     kind = config["miner"]["kind"]
+    if kind == "cpu-python":
+        directory = state_dir or os.environ.get("VBM_STATE_DIR") or "/var/lib/virgin-btc-miner"
+        return cpu_python_status(directory)
     if kind == "cpuminer":
         return cpuminer_api("127.0.0.1" if host == "localhost" else host, port, timeout)
     try:

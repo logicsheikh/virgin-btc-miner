@@ -23,7 +23,7 @@ Create the `vbm-alert` label (Settings → Issues → Labels) so the monitor wor
 
 ## 3. Build the deployment bundle on GitHub Actions
 
-Run **Actions → Build and Deployment → Run workflow**. This validates the config, verifies the release SHA-256, renders `config.json` and `miner.env` from the repository variables, optionally verifies a supplied `miner_binary_url` + `miner_binary_sha256`, runs a live Stratum/pool self-check, and uploads `ubuntu-deploy-bundle`.
+Every push to `main` automatically runs **Build and Deployment** with no inputs or prompts. It validates the config, verifies the release SHA-256, renders `config.json` and `miner.env` from the repository variables, runs a live Stratum/pool self-check, and uploads `ubuntu-deploy-bundle`.
 
 **Actions → Monitoring Automation** runs every 15 minutes with `--pool-only --stratum-check`, verifies on-chain payouts, uploads reports, and creates/updates/closes a `vbm-alert` issue.
 

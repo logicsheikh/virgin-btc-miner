@@ -60,33 +60,40 @@ Never put wallet seed phrases or private keys in this repository or on the minin
 | Path | Purpose |
 | --- | --- |
 | `config/config.example.json` | Validated default configuration (address, pool, miner, monitor thresholds) |
-| `src/vbm/` | Stdlib-only Python package: address validation, pool/Stratum client, miner API, monitor, payouts, deploy |
+| `src/vbm/` | Stdlib-only Python package: address validation, pool/Stratum client, built-in CPU miner, miner API, monitor, payouts, deploy |
+| `scripts/quickstart-ubuntu.sh` | One-command Ubuntu provisioning + start mining (CPU miner or verified ASIC binary) |
 | `scripts/install-ubuntu.sh` | Idempotent Ubuntu 22.04/24.04 provisioning (user, dirs, packages, systemd) |
 | `scripts/deploy-miner.sh` | Worker-side deployment entry point |
 | `scripts/monitor.sh` | Worker-side health snapshot |
 | `systemd/` | Hardened miner service + monitor service/timer |
 | `.github/workflows/` | Validation/build, secret-free Ubuntu deploy bundle, scheduled pool-only monitoring |
-| `tests/` | 46 unit tests covering address/checksum rules, config, APIs, monitoring, payouts, deploy safety |
+| `tests/` | 54 unit tests covering address/checksum rules, config, APIs, CPU miner, monitoring, payouts, deploy safety |
 
 ## Quick start (no secrets required)
 
 1. Set the two GitHub repository variables (see `github-settings.txt`):
    `VBM_BTC_ADDRESS=bc1qj4cp09d3cevuazqmv5n97pszluxz0mgvgl4pfs` and `VBM_WORKER_NAME=worker1`. **No repository secrets, SSH keys, or environments are needed.**
-2. Run **Build and Deployment** on `ubuntu-latest` to validate and download the deployment bundle (`ubuntu-deploy-bundle`).
-3. On your own Ubuntu 22.04/24.04 machine:
+2. Every push to `main` automatically runs **Build and Deployment** on `ubuntu-latest` (no inputs or prompts) and produces the `ubuntu-deploy-bundle` artifact.
+3. On your own Ubuntu 22.04/24.04 machine, start mining with one command (no prompts or secrets):
    ```bash
    sudo apt-get update && sudo apt-get install -y git
    git clone https://github.com/<owner>/virgin-btc-miner.git && cd virgin-btc-miner
-   sudo bash scripts/install-ubuntu.sh
+   sudo bash scripts/quickstart-ubuntu.sh
+   ```
+   This provisions the worker and starts the **built-in Stratum V1 CPU miner** (`cpu-python`), which immediately registers an active worker on `https://web.public-pool.io/#miner/bc1qj4cp09d3cevuazqmv5n97pszluxz0mgvgl4pfs`. To deploy a checksum-verified ASIC binary instead:
+   ```bash
    sudo env VBM_MINER_BINARY_URL='https://...' VBM_MINER_BINARY_SHA256='<64-hex-sha256>' \
-     /opt/virgin-btc-miner/scripts/deploy-miner.sh --json
+     bash scripts/quickstart-ubuntu.sh
    ```
 4. Verify from the worker:
    ```bash
    sudo /opt/virgin-btc-miner/scripts/monitor.sh --json
    PYTHONPATH=/opt/virgin-btc-miner/src python3 -m vbm check-stratum --config /etc/virgin-btc-miner/config.json
    PYTHONPATH=/opt/virgin-btc-miner/src python3 -m vbm verify-payouts --config /etc/virgin-btc-miner/config.json
+   sudo journalctl -u virgin-btc-miner -f
    ```
+
+> The built-in CPU miner performs real Stratum V1 hashing and share submissions, so the pool's "Active workers" counter updates. CPU hashrate is far too low to find a Bitcoin block at current difficulty — connect an ASIC (`cgminer`/`bfminer`) for actual earning potential.
 
 > GitHub-hosted `ubuntu-latest` runners are ephemeral (6-hour job limit) and cryptocurrency mining is disallowed by GitHub's Acceptable Use Policy. Actions therefore validates, builds the deployment bundle, checks Stratum authorization, monitors pool shares, and verifies on-chain payouts — the actual miner runs on your Ubuntu machine via `sudo`, with no secrets.
 

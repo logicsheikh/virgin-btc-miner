@@ -48,6 +48,13 @@ def build_miner_argv(config: dict[str, Any]) -> list[str]:
             "-p", password,
             "--api-bind", api_bind,
         ]
+    elif kind == "cpu-python":
+        argv = [
+            binary,
+            "-m", "vbm", "cpu-miner",
+            "--config", "/etc/virgin-btc-miner/config.json",
+            "--state-dir", "/var/lib/virgin-btc-miner",
+        ]
     elif kind == "custom":
         substitutions = {
             "{binary}": binary,
@@ -90,4 +97,5 @@ def render_env_lines(config: dict[str, Any], argv: list[str]) -> dict[str, str]:
         "VBM_MINER_BINARY": config["miner"]["binary"],
         "VBM_MINER_API_BIND": config["miner"]["api_bind"],
         "VBM_MINER_ARGV": json.dumps(argv, separators=(",", ":")),
+        "PYTHONPATH": "/opt/virgin-btc-miner/src",
     }
